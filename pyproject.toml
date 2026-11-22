@@ -1,0 +1,9 @@
+[project]
+name = "damagemap-review"
+version = "0.0.1"
+description = "Review-priority scoring for DamageMap predictions (CSC-5887 project)"
+requires-python = ">=3.10"
+dependencies = ["numpy", "pandas", "scikit-learn", "scipy", "matplotlib", "torch", "pyyaml"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
