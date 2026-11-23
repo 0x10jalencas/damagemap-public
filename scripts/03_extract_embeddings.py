@@ -47,9 +47,10 @@ with torch.no_grad():
 np.savez_compressed(out + ".npz", index=idx, dm=np.concatenate(DM), logits=np.concatenate(LG),
                     dino_cls=np.concatenate(DC), dino_patch=np.concatenate(DP), stats=np.concatenate(ST))
 
-# sanity: reproduce stored predictions
-z = np.load(out + ".npz"); lg = z["logits"]
-p = np.exp(lg[:, 1] - np.logaddexp(lg[:, 0], lg[:, 1]))
-ref = pd.read_csv(os.path.join(fire_dir, "inference_predictions.csv")).set_index("INDEX").loc[idx]
-print("max |p_damaged - stored| =", float(np.abs(p - ref.prob_damaged.values).max()))
-print("label agreement =", float(((p >= .5) == (ref.predicted_label.values == 1)).mean()))
+ref_path = os.path.join(fire_dir, "inference_predictions.csv")
+if os.path.exists(ref_path):
+    z = np.load(out + ".npz"); lg = z["logits"]
+    p = np.exp(lg[:, 1] - np.logaddexp(lg[:, 0], lg[:, 1]))
+    ref = pd.read_csv(ref_path).set_index("INDEX").loc[idx]
+    print("max |p_damaged - stored| =", float(np.abs(p - ref.prob_damaged.values).max()))
+    print("label agreement =", float(((p >= .5) == (ref.predicted_label.values == 1)).mean()))
