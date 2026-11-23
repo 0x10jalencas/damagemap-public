@@ -47,6 +47,9 @@ with torch.no_grad():
 np.savez_compressed(out + ".npz", index=idx, dm=np.concatenate(DM), logits=np.concatenate(LG),
                     dino_cls=np.concatenate(DC), dino_patch=np.concatenate(DP), stats=np.concatenate(ST))
 
+lg_ = np.concatenate(LG)
+pd.DataFrame({"INDEX": idx, "logit_undamaged": lg_[:, 0], "logit_damaged": lg_[:, 1],
+              "prob_damaged": np.exp(lg_[:, 1] - np.logaddexp(lg_[:, 0], lg_[:, 1]))}).to_csv(out + "_predictions.csv", index=False)
 ref_path = os.path.join(fire_dir, "inference_predictions.csv")
 if os.path.exists(ref_path):
     z = np.load(out + ".npz"); lg = z["logits"]
