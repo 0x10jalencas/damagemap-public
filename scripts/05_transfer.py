@@ -17,7 +17,11 @@ warnings.filterwarnings("ignore")
 ap = argparse.ArgumentParser()
 for n in ("eaton_dir", "eaton_emb", "pal_dir", "pal_emb", "out"): ap.add_argument(n)
 ap.add_argument("--R", type=int, default=10); ap.add_argument("--boot", type=int, default=300); ap.add_argument("--block", type=float, default=750.0)
+ap.add_argument("--names", default="eaton,palisades")
 a = ap.parse_args()
+SRC, TGT = a.names.split(",")
+SV = SRC + "_val"
+ORC = f"ORACLE stack ({TGT.title()} labels, 5-fold)"
 dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 KS = (1, 5, 10, 20, 50, 100, 200)
 
@@ -51,8 +55,9 @@ def metrics(s, yy, conf, pred):
         else: out[f"AUROC_{nm}"] = out[f"cap10_{nm}"] = np.nan
     return out
 
-E = load(a.eaton_dir, a.eaton_emb, "inference_predictions.csv"); P = load(a.pal_dir, a.pal_emb, "wildfire_ALL.csv")
-print(f"Eaton n={len(E['y'])} errors={E['y'].sum()} | Palisades n={len(P['y'])} errors={P['y'].sum()} "
+labels = lambda d: "inference_predictions.csv" if os.path.exists(os.path.join(d, "inference_predictions.csv")) else "wildfire_ALL.csv"
+E = load(a.eaton_dir, a.eaton_emb, labels(a.eaton_dir)); P = load(a.pal_dir, a.pal_emb, labels(a.pal_dir))   # E = source, P = target
+print(f"{SRC} n={len(E['y'])} errors={E['y'].sum()} | {TGT} n={len(P['y'])} errors={P['y'].sum()} "
       f"(misses={int(((P['y']==1)&(P['pred']==0)).sum())}, false alarms={int(((P['y']==1)&(P['pred']==1)).sum())})")
 nbE = E["bid"].max() + 1
 mk = lambda C: LogisticRegression(C=C, max_iter=2000)
@@ -66,13 +71,13 @@ for rep in range(a.R):
     perm = np.random.RandomState(rep).permutation(nbE); ntr = int(.8 * nbE)
     fold = np.zeros(nbE, int); fold[perm[ntr:]] = 1
     f = fold[E["bid"]]; Et, Ev = sub(E, f == 0), sub(E, f == 1)
-    Tg = {"eaton_val": Ev, "palisades": P}
+    Tg = {SV: Ev, TGT: P}
     S = {t: {"confidence": -T["margin"]} for t, T in Tg.items()}
     probe, probe_oof, ktr = {}, {}, {}
     for en in ("dm", "dino"):
         Xtr = Et[en]; ref = l2(Xtr)
         ks = {t: {k: knn_kth(ref, l2(T[en]), k) for k in KS} for t, T in Tg.items()}
-        kb = max(KS, key=lambda k: roc_auc_score(Ev["y"], ks["eaton_val"][k]))
+        kb = max(KS, key=lambda k: roc_auc_score(Ev["y"], ks[SV][k]))
         for t in Tg: S[t][f"knn10_{en}"] = ks[t][10]; S[t][f"knn_tuned_{en}"] = ks[t][kb]
         if en == "dm":
             ktr[en] = knn_kth(ref, ref, 10, self_in_ref=True)
@@ -102,32 +107,32 @@ for rep in range(a.R):
     for t, T in Tg.items():
         for nm, s in S[t].items():
             r = metrics(s, T["y"], T["conf"], T["pred"]); r.update(rep=rep, domain=t, scorer=nm); rows.append(r)
-    if rep == 0: keep_rep0 = S["palisades"]
+    if rep == 0: keep_rep0 = S[TGT]
     print("rep", rep, "done", flush=True)
 
 F = {en: StandardScaler().fit_transform(P[en]) for en in ("dm", "dino")}
 cv = GroupKFold(5); oofp = {en: cross_val_predict(mk(0.01), F[en], P["y"], groups=P["bid"], cv=cv, method="decision_function") for en in F}
 M = StandardScaler().fit_transform(np.c_[P["margin"], oofp["dm"], oofp["dino"]])
 orc = cross_val_predict(LogisticRegression(max_iter=1000), M, P["y"], groups=P["bid"], cv=cv, method="decision_function")
-r = metrics(orc, P["y"], P["conf"], P["pred"]); r.update(rep=-1, domain="palisades", scorer="ORACLE stack (Palisades labels, 5-fold)"); rows.append(r)
-keep_rep0["ORACLE stack (Palisades labels, 5-fold)"] = orc
+r = metrics(orc, P["y"], P["conf"], P["pred"]); r.update(rep=-1, domain=TGT, scorer=ORC); rows.append(r)
+keep_rep0[ORC] = orc
 
 R = pd.DataFrame(rows); os.makedirs(os.path.dirname(a.out), exist_ok=True); R.to_csv(a.out + ".csv", index=False)
 cols = ["AUROC", "cap@10", "AUROC_tail", "cap10_tail", "AUROC_predU", "AUROC_predD"]
-pal = R[R.domain == "palisades"].groupby("scorer")[cols].agg(["mean", "std"])
-eav = R[R.domain == "eaton_val"].groupby("scorer")[["AUROC", "cap@10"]].mean()
-base = R[(R.domain == "palisades") & (R.scorer == "confidence")].set_index("rep")
-win = {nm: float((g.set_index("rep")["cap@10"] > base["cap@10"]).mean()) for nm, g in R[(R.domain == "palisades") & (R.rep >= 0)].groupby("scorer")}
-L = [f"Palisades n={len(P['y'])}, errors={P['y'].sum()}; fit on Eaton ({a.R} spatial-block train/val splits); mean (sd) over splits. "
-     "Right columns: same scorers on held-out Eaton blocks.", "",
-     "| scorer | AUROC | cap@10 | AUROC tail | cap10 tail | AUROC pred-undamaged | AUROC pred-damaged | beats confidence | Eaton-val AUROC | Eaton-val cap@10 |", "|---|---|---|---|---|---|---|---|---|---|"]
+pal = R[R.domain == TGT].groupby("scorer")[cols].agg(["mean", "std"])
+eav = R[R.domain == SV].groupby("scorer")[["AUROC", "cap@10"]].mean()
+base = R[(R.domain == TGT) & (R.scorer == "confidence")].set_index("rep")
+win = {nm: float((g.set_index("rep")["cap@10"] > base["cap@10"]).mean()) for nm, g in R[(R.domain == TGT) & (R.rep >= 0)].groupby("scorer")}
+L = [f"{TGT} n={len(P['y'])}, errors={P['y'].sum()}; fit on {SRC} ({a.R} spatial-block train/val splits); mean (sd) over splits. "
+     "Right columns: same scorers on held-out source blocks.", "",
+     "| scorer | AUROC | cap@10 | AUROC tail | cap10 tail | AUROC pred-undamaged | AUROC pred-damaged | beats confidence | source-val AUROC | source-val cap@10 |", "|---|---|---|---|---|---|---|---|---|---|"]
 for nm in pal[("AUROC", "mean")].sort_values(ascending=False).index:
     cell = lambda c: f"{pal.loc[nm,(c,'mean')]:.3f}" + (f" ({pal.loc[nm,(c,'std')]:.3f})" if pal.loc[nm, (c, "std")] == pal.loc[nm, (c, "std")] else "")
     ev = f"{eav.loc[nm,'AUROC']:.3f} | {eav.loc[nm,'cap@10']:.3f}" if nm in eav.index else "- | -"
     L.append(f"| {nm} | " + " | ".join(cell(c) for c in cols) + f" | {win.get(nm, float('nan')):.0%} | {ev} |")
 yy, cf, pr = P["y"], P["conf"], P["pred"]; blocks = np.unique(P["bid"]); idx_by = {b: np.where(P["bid"] == b)[0] for b in blocks}
 rng = np.random.RandomState(0); key = ["SUP stack: confidence + probe(dm)", "SUP stack: confidence + probe(dm) + probe(dino)", "knn_tuned_dm",
-                                       "knn_self_dm (target only, no Eaton)", "stack: confidence + knn10_dm", "ORACLE stack (Palisades labels, 5-fold)"]
+                                       "knn_self_dm (target only, no Eaton)", "stack: confidence + knn10_dm", ORC]
 D = {k: [] for k in key}
 for _ in range(a.boot):
     ii = np.concatenate([idx_by[b] for b in rng.choice(blocks, len(blocks))])
@@ -135,7 +140,7 @@ for _ in range(a.boot):
     b0 = metrics(keep_rep0["confidence"][ii], yy[ii], cf[ii], pr[ii])
     for k in key:
         m = metrics(keep_rep0[k][ii], yy[ii], cf[ii], pr[ii]); D[k].append([m[c] - b0[c] for c in ("AUROC", "cap@10", "cap10_tail")])
-L += ["", f"Difference from confidence on Palisades (split 0 model), block bootstrap {a.boot}x, 95% interval:", "",
+L += ["", f"Difference from confidence on {TGT} (split 0 model), block bootstrap {a.boot}x, 95% interval:", "",
       "| scorer | dAUROC | dcap@10 | dcap10 tail |", "|---|---|---|---|"]
 for k in key:
     v = np.array(D[k]); q = np.nanpercentile(v, [2.5, 50, 97.5], axis=0)

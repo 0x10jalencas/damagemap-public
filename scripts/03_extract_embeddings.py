@@ -15,7 +15,7 @@ from torchvision import transforms
 warnings.filterwarnings("ignore")
 fire_dir, model_path, out = sys.argv[1:4]
 os.makedirs(os.path.dirname(out), exist_ok=True)
-dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+dev = torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
 imgdir = os.path.join(fire_dir, "all_building_imgs")
 ents = sorted((int(m.group(1)), f) for f in os.listdir(imgdir) if (m := re.fullmatch(r"(\d+)\.jpg", f)))
 idx = np.array([e[0] for e in ents])
