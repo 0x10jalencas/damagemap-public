@@ -20,7 +20,7 @@ ap = argparse.ArgumentParser(); ap.add_argument("fire_dir"); ap.add_argument("em
 ap.add_argument("--R", type=int, default=20); ap.add_argument("--block", type=float, default=750.0)
 a = ap.parse_args()
 
-z = np.load(a.emb); d = pd.read_csv(os.path.join(a.fire_dir, "inference_predictions.csv")).set_index("INDEX").loc[z["index"]]
+z = np.load(a.emb); d = pd.read_csv(os.path.join(a.fire_dir, "inference_predictions.csv")).set_index("INDEX").reindex(z["index"])
 keep = d.DAMAGE.isin(["No Damage", "Destroyed (>50%)"]).values
 d = d[keep].reset_index(); E = {k: z[k][keep].astype(np.float64) for k in ("dm", "dino_cls", "logits", "stats")}
 lg = E["logits"]; margin_signed = lg[:, 1] - lg[:, 0]

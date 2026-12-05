@@ -15,6 +15,7 @@ from sklearn.metrics import roc_auc_score
 warnings.filterwarnings("ignore")
 ap = argparse.ArgumentParser()
 for n in ("eaton_dir", "eaton_emb", "pal_dir", "pal_emb", "out"): ap.add_argument(n)
+ap.add_argument("--extra", nargs=2, metavar=("DIR", "EMB"), help="third fire, scored only (never trained on)")
 ap.add_argument("--R", type=int, default=30); ap.add_argument("--block", type=float, default=750.0)
 ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
 a = ap.parse_args(); dev = torch.device(a.device)
@@ -31,7 +32,7 @@ ARMS = {  # name: (widths, mask fraction, L1 on code, standardize)
 def load(fire_dir, emb):
     f = os.path.join(fire_dir, "inference_predictions.csv")
     if not os.path.exists(f): f = os.path.join(fire_dir, "wildfire_ALL.csv")
-    z = np.load(emb); d = pd.read_csv(f).set_index("INDEX").loc[z["index"]]
+    z = np.load(emb); d = pd.read_csv(f).set_index("INDEX").reindex(z["index"])
     keep = d.DAMAGE.isin(["No Damage", "Destroyed (>50%)"]).values
     d = d[keep]; lg = z["logits"][keep].astype(np.float64); m = lg[:, 1] - lg[:, 0]
     pred = (m > 0).astype(int); truth = (d.DAMAGE == "Destroyed (>50%)").values.astype(int); p = 1 / (1 + np.exp(-m))
@@ -83,6 +84,7 @@ def knn10(ref, q):
     return torch.cdist(n(q), n(ref)).topk(10, largest=False).values[:, -1].cpu().numpy()
 
 fires = {"eaton": load(a.eaton_dir, a.eaton_emb), "palisades": load(a.pal_dir, a.pal_emb)}
+extra = load(*a.extra) if a.extra else None
 rows, t0 = [], time.time()
 for src, tgt in (("eaton", "palisades"), ("palisades", "eaton")):
     S_, T_ = fires[src], fires[tgt]; nb = S_["bid"].max() + 1
@@ -92,6 +94,7 @@ for src, tgt in (("eaton", "palisades"), ("palisades", "eaton")):
         f = fold[S_["bid"]]; tr, va, te = (np.where(f == k)[0] for k in (0, 1, 2))
         X = torch.tensor(S_["x"], device=dev); XT = torch.tensor(T_["x"], device=dev)
         sets = {"same fire": (S_, te, X[te]), "other fire": (T_, np.arange(len(T_["y"])), XT)}
+        if extra: sets["third fire"] = (extra, np.arange(len(extra["y"])), torch.tensor(extra["x"], device=dev))
         def add(name, s_va, s_by):
             F = np.c_[S_["margin"][va], np.log(s_va + 1e-9)]; mu, sd = F.mean(0), F.std(0)
             lr = LogisticRegression().fit((F - mu) / sd, S_["y"][va])

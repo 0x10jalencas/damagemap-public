@@ -26,7 +26,7 @@ dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 KS = (1, 5, 10, 20, 50, 100, 200)
 
 def load(fire_dir, emb, labels):
-    z = np.load(emb); d = pd.read_csv(os.path.join(fire_dir, labels)).set_index("INDEX").loc[z["index"]]
+    z = np.load(emb); d = pd.read_csv(os.path.join(fire_dir, labels)).set_index("INDEX").reindex(z["index"])
     keep = d.DAMAGE.isin(["No Damage", "Destroyed (>50%)"]).values
     d = d[keep].reset_index(); lg = z["logits"][keep].astype(np.float64); m = lg[:, 1] - lg[:, 0]
     pred = (m > 0).astype(int); truth = (d.DAMAGE == "Destroyed (>50%)").values.astype(int); p = 1 / (1 + np.exp(-m))
