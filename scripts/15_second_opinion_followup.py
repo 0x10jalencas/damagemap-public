@@ -25,7 +25,7 @@ def encoder(init, seed):
 def features(m, ims):
     m.eval(); return torch.cat([m.features(tu.batch(ims, slice(s, s + 512))).cpu() for s in range(0, len(ims), 512)]).numpy()
 
-def finetune(init, seed, ims, labels, epochs=30, bs=128):
+def finetune(init, seed, ims, labels, epochs=15, bs=128):
     m = encoder(init, seed); head = nn.Linear(192, 2).to(tu.DEV); rng = np.random.RandomState(seed)
     params = [p for n, p in m.named_parameters() if n.split(".")[0] in ("embed", "enc", "norm") or n == "pos"]
     opt = torch.optim.AdamW([*params, *head.parameters()], lr=5e-4, weight_decay=0.05); steps = len(ims) // bs

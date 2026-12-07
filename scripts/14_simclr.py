@@ -12,10 +12,10 @@ from damagemap_review import torch_utils as tu
 
 torch.manual_seed(0)
 pool = np.concatenate([h.chips(f)[1] for f in list(h.FIRES) + list(h.UNLABELED)])
-enc = resnet18(); enc.conv1 = nn.Conv2d(3, 64, 3, 1, 1, bias=False); enc.maxpool = nn.Identity(); enc.fc = nn.Identity()   # small-image stem
+enc = resnet18(); enc.conv1 = nn.Conv2d(3, 64, 3, 1, 1, bias=False); enc.fc = nn.Identity()   # small-image stem
 head = nn.Sequential(nn.Linear(512, 512), nn.ReLU(), nn.Linear(512, 128))
 enc, head = enc.to(tu.DEV), head.to(tu.DEV)
-EPOCHS = 1 if tu.SMOKE else 80; bs = 384; steps = len(pool) // bs
+EPOCHS = 1 if tu.SMOKE else 80; bs = 256; steps = len(pool) // bs
 opt = torch.optim.AdamW([*enc.parameters(), *head.parameters()], lr=1e-3, weight_decay=1e-4)
 sch = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min((s + 1) / (steps * 5), 0.5 * (1 + math.cos(math.pi * s / (steps * EPOCHS)))))
 
@@ -29,12 +29,14 @@ for ep in range(EPOCHS):
     enc.train()
     for i in range(n):
         x = tu.batch(pool, order[i * bs:(i + 1) * bs])
-        z = F.normalize(head(enc(torch.cat([view(x), view(x)]))), dim=1)
+        pair = torch.cat([view(x), view(x)])
+        with torch.autocast("cuda", enabled=tu.DEV.type == "cuda"): z = head(enc(pair))     # mixed precision: fits in 8 GB
+        z = F.normalize(z.float(), dim=1)
         sim = z @ z.T / 0.2; sim.fill_diagonal_(-1e9)
         target = torch.arange(len(x), device=z.device); target = torch.cat([target + len(x), target])
         loss = F.cross_entropy(sim, target)
         opt.zero_grad(); loss.backward(); opt.step(); sch.step(); tot += loss.item()
-    if ep % 10 == 9 or ep == EPOCHS - 1: print(f"epoch {ep + 1} loss {tot / n:.3f}", flush=True)
+    if ep % 5 == 4 or ep == 0 or ep == EPOCHS - 1: print(f"epoch {ep + 1} loss {tot / n:.3f}", flush=True)
 
 enc.eval(); torch.save(enc.state_dict(), "data/emb/simclr.pt"); feats = {}
 with torch.no_grad():
