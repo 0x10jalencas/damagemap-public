@@ -15,10 +15,11 @@ for fire in h.FIRES:
     if tu.SMOKE: Fd = {k: v[::20] for k, v in Fd.items() if k != "keep"}; ims = ims[::20]
     DATA[fire] = (Fd, ims)
 rows = []
+filename = lambda method, views, seed: "seed_" + method.replace("/", "div").replace(" ", "_") + f"_{views}v_s{seed}"
 
 def record(method, fire, seed, p, views, held_out=False):
     Fd = DATA[fire][0]; s = h.against(Fd["pred"], p)
-    if not tu.SMOKE: h.save(f"seed_{method}_{views}v_s{seed}", fire, s)
+    if not tu.SMOKE: h.save(filename(method, views, seed), fire, s)
     rows.append(dict(method=method, fire=fire, seed=seed, views=views, own_fire=held_out, cap10=h.capture(s, Fd), AUROC=roc_auc_score(Fd["y"], s),
                      with_flip=h.capture(h.with_flip(s, Fd), Fd), accuracy=((p > .5) == Fd["truth"]).mean()))
     pd.DataFrame(rows).to_csv("results/seeds.csv", index=False)
