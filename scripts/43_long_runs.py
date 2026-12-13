@@ -101,6 +101,8 @@ def pretrain(kind, epochs):
     bs = 256; steps = 3 if SMOKE else len(POOL) // bs; n = 2 if SMOKE else epochs
     opt = torch.optim.AdamW(m.parameters(), lr=1.5e-3, weight_decay=0.05, betas=(0.9, 0.95)) if kind == "mae" else torch.optim.AdamW(m.parameters(), lr=1e-3, weight_decay=1e-4)
     sch = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: max(0.0, min((s + 1) / (steps * 5), 0.5 * (1 + math.cos(math.pi * s / (steps * n))))))
+    # half precision needs loss scaling: without it the 800-epoch SimCLR run turned to nan between epochs 180 and 200
+    scaler = torch.amp.GradScaler("cuda", enabled=kind == "simclr" and DEV.type == "cuda")
     start = 0
     if part.exists():
         c = torch.load(part, map_location=DEV); m.load_state_dict(c["m"]); opt.load_state_dict(c["o"]); sch.load_state_dict(c["s"]); start = c["ep"]
@@ -115,7 +117,8 @@ def pretrain(kind, epochs):
                 with torch.autocast("cuda", enabled=DEV.type == "cuda"): z = m.head(m.enc(pair))
                 z = F.normalize(z.float(), dim=1); sim = z @ z.T / 0.2; sim.fill_diagonal_(-1e9)
                 target = torch.arange(len(x), device=DEV); target = torch.cat([target + len(x), target]); loss = F.cross_entropy(sim, target)
-            opt.zero_grad(); loss.backward(); opt.step(); sch.step(); tot += loss.item()
+            opt.zero_grad(); scaler.scale(loss).backward(); scaler.step(opt); scaler.update(); sch.step(); tot += loss.item()
+        if not math.isfinite(tot): raise RuntimeError(f"{kind} {epochs}: loss is not finite at epoch {ep + 1}")
         if ep == start or ep % 20 == 19 or ep == n - 1:
             say(kind, epochs, "epoch", ep + 1, f"loss {tot / steps:.3f}")
             torch.save(dict(m=m.state_dict(), o=opt.state_dict(), s=sch.state_dict(), ep=ep + 1), part)
