@@ -16,3 +16,6 @@ runs/
 *.parquet
 wandb/
 .DS_Store
+.claude/
+*.egg-info/
+.env*

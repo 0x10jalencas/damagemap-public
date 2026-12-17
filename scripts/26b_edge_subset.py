@@ -1,3 +1,5 @@
+#!/usr/bin/env python3
+"""Check the spatial results on the subset of buildings away from the edge of the image."""
 import sys,numpy as np,pandas as pd; sys.path.insert(0,"src")
 from damagemap_review import deploy as dp, spatial as sp
 out=[]

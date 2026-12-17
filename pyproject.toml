@@ -5,5 +5,8 @@ description = "Review-priority scoring for DamageMap predictions (CSC-5887 proje
 requires-python = ">=3.10"
 dependencies = ["numpy", "pandas", "scikit-learn", "scipy", "matplotlib", "torch", "pyyaml"]
 
+[project.optional-dependencies]
+experiments = ["torchvision", "pillow", "rasterio", "shapely", "transformers", "pytest"]
+
 [tool.setuptools.packages.find]
 where = ["src"]
